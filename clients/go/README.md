@@ -612,7 +612,7 @@ returns `ErrOrphanedClaim`; retry `sb.Close()` first if cleanup previously faile
 | `ErrNotReady` | Sandbox handle is not open or transport died. Call `Open()`. |
 | `ErrAlreadyOpen` | `Open()` called on an already-open Sandbox handle. Reuse the handle, or call `Disconnect()` before reconnecting if a new transport is needed. |
 | `ErrOrphanedClaim` | A claim could not be cleaned up, or claim/sandbox verification failed during reconnect. Inspect the cause before deciding to delete the claim; see Port-Forward Recovery. |
-| `ErrTimeout` | An operation ran out of time, such as waiting for the Sandbox or Gateway to become ready, for a suspend, resume, or claim deletion, or for another lifecycle call to release the lifecycle lock. A cancelled context returns `context.Canceled` instead. |
+| `ErrTimeout` | An operation ran out of time, such as waiting for the Sandbox or Gateway to become ready, for a suspend, resume, or claim deletion, or for another lifecycle call to release the lifecycle lock. |
 | `ErrClaimFailed` | SandboxClaim creation was rejected by the API server, or the claim reported a failure the controller does not retry (for example `InvalidMetadata` or `ClaimExpired`). |
 | `ErrWarmPoolNotFound` | The claim's SandboxWarmPool does not exist. |
 | `ErrTemplateNotFound` | The SandboxTemplate behind the warm pool does not exist. |
