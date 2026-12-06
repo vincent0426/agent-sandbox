@@ -260,12 +260,10 @@ func New(_ context.Context, opts Options) (*Sandbox, error) {
 // automatically deleted; if deletion also fails, call Close() to retry.
 // A claim named by ClaimName is caller-owned and is left in place.
 func (s *Sandbox) Open(ctx context.Context) (retErr error) {
-	select {
-	case s.lifecycleSem <- struct{}{}:
-		defer func() { <-s.lifecycleSem }()
-	case <-ctx.Done():
-		return fmt.Errorf("sandbox[%s/%s]: open cancelled waiting for lifecycle lock: %w", s.opts.Namespace, s.ClaimName(), ctx.Err())
+	if err := s.acquireLifecycle(ctx, "open"); err != nil {
+		return err
 	}
+	defer func() { <-s.lifecycleSem }()
 
 	openCtx, openCancel := context.WithCancel(ctx)
 	unregister := s.registerLifecycleCancel(openCancel)
@@ -543,9 +541,9 @@ func (s *Sandbox) Close(ctx context.Context) error {
 		case s.lifecycleSem <- struct{}{}:
 			defer func() { <-s.lifecycleSem }()
 		case <-ctx.Done():
-			return fmt.Errorf("sandbox[%s/%s]: close cancelled waiting for lifecycle lock: %w", s.opts.Namespace, s.ClaimName(), ctx.Err())
+			return s.lifecycleLockErr(ctx, "close")
 		case <-semCtx.Done():
-			return fmt.Errorf("sandbox[%s/%s]: close timed out waiting for lifecycle lock", s.opts.Namespace, s.ClaimName())
+			return fmt.Errorf("%s: close: %w: waiting for lifecycle lock", s.errPrefix(), ErrTimeout)
 		}
 	}
 
@@ -662,7 +660,7 @@ func (s *Sandbox) Disconnect(ctx context.Context) error {
 	case s.lifecycleSem <- struct{}{}:
 		defer func() { <-s.lifecycleSem }()
 	case <-ctx.Done():
-		return fmt.Errorf("sandbox[%s/%s]: disconnect cancelled waiting for lifecycle lock: %w", s.opts.Namespace, s.ClaimName(), ctx.Err())
+		return s.lifecycleLockErr(ctx, "disconnect")
 	case <-timer.C:
 		// interruptLifecycle() above signals a stuck lifecycle operation to
 		// abort and release the semaphore. We intentionally do NOT call
@@ -670,7 +668,7 @@ func (s *Sandbox) Disconnect(ctx context.Context) error {
 		// it would race with a just-succeeding Open() and tear down a live
 		// transport, leaving the caller with a nil error from Open() but a
 		// dead connection.
-		return fmt.Errorf("sandbox[%s/%s]: disconnect timed out waiting for lifecycle lock", s.opts.Namespace, s.ClaimName())
+		return fmt.Errorf("%s: disconnect: %w: waiting for lifecycle lock", s.errPrefix(), ErrTimeout)
 	}
 
 	// End lifecycle span since the session is being suspended.

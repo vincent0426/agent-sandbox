@@ -725,8 +725,8 @@ func TestSandbox_Suspend_TimeoutBoundsSemaphoreWait(t *testing.T) {
 
 	select {
 	case err := <-errCh:
-		if err == nil {
-			t.Fatal("Suspend succeeded while the lifecycle lock was held")
+		if !errors.Is(err, ErrTimeout) {
+			t.Fatalf("Suspend = %v, want ErrTimeout while the lifecycle lock was held", err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("WithTimeout did not bound the lifecycle semaphore wait")

@@ -47,7 +47,7 @@ func (s *Sandbox) Suspend(ctx context.Context, opts ...CallOption) error {
 	defer cancel()
 	defer s.registerLifecycleCancel(cancel)()
 
-	if err := s.acquireLifecycle(ctx); err != nil {
+	if err := s.acquireLifecycle(ctx, "suspend"); err != nil {
 		return err
 	}
 	defer func() { <-s.lifecycleSem }()
@@ -126,7 +126,7 @@ func (s *Sandbox) Resume(ctx context.Context, opts ...CallOption) error {
 	defer cancel()
 	defer s.registerLifecycleCancel(cancel)()
 
-	if err := s.acquireLifecycle(ctx); err != nil {
+	if err := s.acquireLifecycle(ctx, "resume"); err != nil {
 		return err
 	}
 	defer func() { <-s.lifecycleSem }()
@@ -386,17 +386,23 @@ func (s *Sandbox) suspendResumeTimeout(opts []CallOption) time.Duration {
 }
 
 // acquireLifecycle takes the lifecycle semaphore, honoring ctx cancellation,
-// so Suspend/Resume serialize against Open, Close, and Disconnect. The
-// caller's WithTimeout budget covers this wait too: expiring here reports
-// ErrTimeout like the condition waits do.
-func (s *Sandbox) acquireLifecycle(ctx context.Context) error {
+// so lifecycle operations serialize against each other. The caller's
+// WithTimeout budget covers this wait too.
+func (s *Sandbox) acquireLifecycle(ctx context.Context, op string) error {
 	select {
 	case s.lifecycleSem <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("%s: %w: waiting for lifecycle lock: %v", s.errPrefix(), ErrTimeout, ctx.Err())
-		}
-		return fmt.Errorf("%s: operation cancelled waiting for lifecycle lock: %w", s.errPrefix(), ctx.Err())
+		return s.lifecycleLockErr(ctx, op)
 	}
+}
+
+// lifecycleLockErr reports why ctx ended while op waited for the lifecycle
+// lock. A deadline reports ErrTimeout like the condition waits do. A cancel
+// stays discoverable through errors.Is(err, context.Canceled).
+func (s *Sandbox) lifecycleLockErr(ctx context.Context, op string) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%s: %s: %w: waiting for lifecycle lock: %w", s.errPrefix(), op, ErrTimeout, ctx.Err())
+	}
+	return fmt.Errorf("%s: %s cancelled waiting for lifecycle lock: %w", s.errPrefix(), op, ctx.Err())
 }

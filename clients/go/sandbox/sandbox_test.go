@@ -1215,23 +1215,6 @@ func TestDrainSandboxWatch_Deleted(t *testing.T) {
 // Lifecycle semaphore context-cancelled
 // ---------------------------------------------------------------------------
 
-func TestOpen_ContextCancelledAtSemaphore(t *testing.T) {
-	opts := defaultTestOpts()
-	c, _, _ := newTestSandbox(opts)
-
-	c.lifecycleSem <- struct{}{}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-
-	err := c.Open(ctx)
-	if err == nil {
-		t.Fatal("expected error when semaphore is held and context expires")
-	}
-
-	<-c.lifecycleSem
-}
-
 func TestClose_ContextCancelledAtSemaphore(t *testing.T) {
 	opts := defaultTestOpts()
 	opts.CleanupTimeout = 100 * time.Millisecond
@@ -1240,32 +1223,70 @@ func TestClose_ContextCancelledAtSemaphore(t *testing.T) {
 	c.lifecycleSem <- struct{}{}
 
 	err := c.Close(context.Background())
-	if err == nil {
-		t.Fatal("expected error when semaphore is held and cleanup times out")
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("expected ErrTimeout when semaphore is held and cleanup times out, got: %v", err)
 	}
 
 	<-c.lifecycleSem
 }
 
-func TestClose_CallerCtxCancelledWhileSemaphoreHeld(t *testing.T) {
-	opts := defaultTestOpts()
-	opts.CleanupTimeout = 5 * time.Second
-	c, _, _ := newTestSandbox(opts)
-
-	c.lifecycleSem <- struct{}{}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-
-	err := c.Close(ctx)
-	if err == nil {
-		t.Fatal("expected error when caller's context expires while semaphore is held")
+func TestLifecycleOps_CallerCtxEndsAtSemaphore(t *testing.T) {
+	ops := []struct {
+		name string
+		call func(*Sandbox, context.Context) error
+	}{
+		{"open", (*Sandbox).Open},
+		{"close", (*Sandbox).Close},
+		{"disconnect", (*Sandbox).Disconnect},
 	}
-	if !strings.Contains(err.Error(), "close cancelled") {
-		t.Errorf("expected 'close cancelled' error, got: %v", err)
-	}
+	for _, op := range ops {
+		for _, tc := range []struct {
+			name        string
+			newCtx      func() (context.Context, context.CancelFunc)
+			wantTimeout bool
+		}{
+			{
+				name: "deadline",
+				newCtx: func() (context.Context, context.CancelFunc) {
+					return context.WithTimeout(context.Background(), 50*time.Millisecond)
+				},
+				wantTimeout: true,
+			},
+			{
+				name: "cancel",
+				newCtx: func() (context.Context, context.CancelFunc) {
+					ctx, cancel := context.WithCancel(context.Background())
+					cancel()
+					return ctx, cancel
+				},
+			},
+		} {
+			t.Run(op.name+"/"+tc.name, func(t *testing.T) {
+				opts := defaultTestOpts()
+				opts.CleanupTimeout = 5 * time.Second
+				c, _, _ := newTestSandbox(opts)
+				c.lifecycleSem <- struct{}{}
+				defer func() { <-c.lifecycleSem }()
 
-	<-c.lifecycleSem
+				ctx, cancel := tc.newCtx()
+				defer cancel()
+
+				err := op.call(c, ctx)
+				if !strings.Contains(err.Error(), op.name) {
+					t.Errorf("error does not name %q: %v", op.name, err)
+				}
+				if got := errors.Is(err, ErrTimeout); got != tc.wantTimeout {
+					t.Errorf("errors.Is(err, ErrTimeout) = %v, want %v (err: %v)", got, tc.wantTimeout, err)
+				}
+				if got := errors.Is(err, context.DeadlineExceeded); got != tc.wantTimeout {
+					t.Errorf("errors.Is(err, context.DeadlineExceeded) = %v, want %v (err: %v)", got, tc.wantTimeout, err)
+				}
+				if got := errors.Is(err, context.Canceled); got == tc.wantTimeout {
+					t.Errorf("errors.Is(err, context.Canceled) = %v, want %v (err: %v)", got, !tc.wantTimeout, err)
+				}
+			})
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -3434,11 +3455,8 @@ func TestDisconnect_Timeout(t *testing.T) {
 	c.lifecycleSem <- struct{}{}
 
 	err := c.Disconnect(context.Background())
-	if err == nil {
-		t.Fatal("expected timeout error from Disconnect")
-	}
-	if !strings.Contains(err.Error(), "disconnect timed out") {
-		t.Errorf("expected disconnect timeout error, got: %v", err)
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("expected ErrTimeout from Disconnect, got: %v", err)
 	}
 
 	// Release the sem for cleanup.
