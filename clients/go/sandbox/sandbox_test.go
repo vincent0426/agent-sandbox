@@ -1238,6 +1238,8 @@ func TestLifecycleOps_CallerCtxEndsAtSemaphore(t *testing.T) {
 		{"open", (*Sandbox).Open},
 		{"close", (*Sandbox).Close},
 		{"disconnect", (*Sandbox).Disconnect},
+		{"suspend", func(s *Sandbox, ctx context.Context) error { return s.Suspend(ctx) }},
+		{"resume", func(s *Sandbox, ctx context.Context) error { return s.Resume(ctx) }},
 	}
 	for _, op := range ops {
 		for _, tc := range []struct {
@@ -1272,6 +1274,9 @@ func TestLifecycleOps_CallerCtxEndsAtSemaphore(t *testing.T) {
 				defer cancel()
 
 				err := op.call(c, ctx)
+				if err == nil {
+					t.Fatal("expected error while the lifecycle lock is held")
+				}
 				if !strings.Contains(err.Error(), op.name) {
 					t.Errorf("error does not name %q: %v", op.name, err)
 				}
